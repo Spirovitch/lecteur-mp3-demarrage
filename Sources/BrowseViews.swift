@@ -81,6 +81,7 @@ struct TrackButtonRow: View {
     @ObservedObject var model: PlayerModel
     let track: Track
     let queue: [Track]
+    @State private var confirmDelete = false
 
     var body: some View {
         Button {
@@ -101,6 +102,29 @@ struct TrackButtonRow: View {
                 Label("Ajouter à la file d'attente", systemImage: "text.line.last.and.arrowtriangle.forward")
             }
             AddToPlaylistMenu(model: model, trackID: track.id)
+            Divider()
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
+                Label("Supprimer de l'app", systemImage: "trash")
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
+                Label("Supprimer", systemImage: "trash")
+            }
+        }
+        .confirmationDialog(
+            "Supprimer « \(track.title) » de l'app ?",
+            isPresented: $confirmDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Supprimer", role: .destructive) { model.deleteTrack(track) }
+            Button("Annuler", role: .cancel) { }
+        } message: {
+            Text("Le fichier importé sera effacé de l'app. L'original dans Fichiers n'est pas touché.")
         }
     }
 }

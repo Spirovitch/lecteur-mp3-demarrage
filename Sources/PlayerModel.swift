@@ -105,6 +105,28 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         tracks = sorted(tracks)
     }
 
+    /// Supprime un morceau de l'app (le fichier importé est effacé, l'original dans Fichiers n'est pas touché).
+    func deleteTrack(_ track: Track) {
+        if current?.id == track.id {
+            player?.stop()
+            player = nil
+            timer?.invalidate()
+            current = nil
+            isPlaying = false
+            progress = 0
+            duration = 0
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+        removeFromQueues(track.id)
+        try? FileManager.default.removeItem(at: track.url)
+        tracks.removeAll { $0.id == track.id }
+        for i in playlists.indices {
+            playlists[i].trackIDs.removeAll { $0 == track.id }
+        }
+        savePlaylists()
+        refreshUpNext()
+    }
+
     private func sorted(_ list: [Track]) -> [Track] {
         list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
@@ -197,6 +219,13 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = trimmed.isEmpty ? "Ma playlist" : trimmed
         playlists.append(Playlist(name: finalName))
+        savePlaylists()
+    }
+
+    func renamePlaylist(_ id: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].name = trimmed
         savePlaylists()
     }
 

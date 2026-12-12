@@ -7,6 +7,15 @@ struct PlaylistsView: View {
     let onOpenPlayer: () -> Void
     @State private var showNewPlaylist = false
     @State private var newName = ""
+    @State private var showRename = false
+    @State private var renamingID: UUID?
+    @State private var renameText = ""
+
+    private func startRename(_ playlist: Playlist) {
+        renamingID = playlist.id
+        renameText = playlist.name
+        showRename = true
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,6 +34,21 @@ struct PlaylistsView: View {
                                     name: playlist.name,
                                     count: model.playlistTracks(playlist).count
                                 )
+                            }
+                            .swipeActions(edge: .leading) {
+                                Button {
+                                    startRename(playlist)
+                                } label: {
+                                    Label("Renommer", systemImage: "pencil")
+                                }
+                                .tint(.orange)
+                            }
+                            .contextMenu {
+                                Button {
+                                    startRename(playlist)
+                                } label: {
+                                    Label("Renommer", systemImage: "pencil")
+                                }
                             }
                         }
                         .onDelete { offsets in
@@ -54,6 +78,15 @@ struct PlaylistsView: View {
                 Button("Créer") { model.createPlaylist(named: newName) }
             }
             .miniPlayerInset(model: model, onOpen: onOpenPlayer)
+        }
+        .alert("Renommer la playlist", isPresented: $showRename) {
+            TextField("Nom", text: $renameText)
+            Button("Annuler", role: .cancel) { }
+            Button("Renommer") {
+                if let id = renamingID {
+                    model.renamePlaylist(id, to: renameText)
+                }
+            }
         }
     }
 }
