@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import AVFoundation
 import MediaPlayer
 import UIKit
@@ -11,9 +12,16 @@ struct Track: Identifiable {
     var artworkData: Data?
 }
 
+struct Playlist: Identifiable, Codable {
+    var id = UUID()
+    var name: String
+    var trackIDs: [String] = []
+}
+
 @MainActor
 final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var tracks: [Track] = []
+    @Published var playlists: [Playlist] = []
     @Published var current: Track?
     @Published var isPlaying = false
     @Published var progress: Double = 0
@@ -21,18 +29,23 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
+    private var queue: [Track] = []
 
     override init() {
         super.init()
         configureAudioSession()
         setupRemoteCommands()
+        loadPlaylists()
     }
 
     // MARK: - Bibliothèque
 
+    private var documentsFolder: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
     private var musicFolder: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let folder = docs.appendingPathComponent("Music", isDirectory: true)
+        let folder = documentsFolder.appendingPathComponent("Music", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
@@ -114,9 +127,70 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return nil
     }
 
+    // MARK: - Playlists
+
+    private var playlistsFile: URL {
+        documentsFolder.appendingPathComponent("playlists.json")
+    }
+
+    private func loadPlaylists() {
+        guard let data = try? Data(contentsOf: playlistsFile),
+              let decoded = try? JSONDecoder().decode([Playlist].self, from: data) else { return }
+        playlists = decoded
+    }
+
+    private func savePlaylists() {
+        if let data = try? JSONEncoder().encode(playlists) {
+            try? data.write(to: playlistsFile, options: .atomic)
+        }
+    }
+
+    /// Morceaux d'une playlist, dans l'ordre (les fichiers supprimés sont ignorés).
+    func playlistTracks(_ playlist: Playlist) -> [Track] {
+        playlist.trackIDs.compactMap { id in tracks.first { $0.id == id } }
+    }
+
+    func createPlaylist(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "Ma playlist" : trimmed
+        playlists.append(Playlist(name: finalName))
+        savePlaylists()
+    }
+
+    func deletePlaylists(at offsets: IndexSet) {
+        playlists.remove(atOffsets: offsets)
+        savePlaylists()
+    }
+
+    func addTracks(_ ids: [String], to playlistID: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        for id in ids where !playlists[i].trackIDs.contains(id) {
+            playlists[i].trackIDs.append(id)
+        }
+        savePlaylists()
+    }
+
+    func removeTracks(at offsets: IndexSet, from playlistID: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        let shown = playlistTracks(playlists[i])
+        let idsToRemove = offsets.map { shown[$0].id }
+        playlists[i].trackIDs.removeAll { idsToRemove.contains($0) }
+        savePlaylists()
+    }
+
+    func moveTracks(from source: IndexSet, to destination: Int, in playlistID: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        var ids = playlistTracks(playlists[i]).map { $0.id }
+        ids.move(fromOffsets: source, toOffset: destination)
+        playlists[i].trackIDs = ids
+        savePlaylists()
+    }
+
     // MARK: - Lecture
 
-    func play(_ track: Track) {
+    /// Joue un morceau. `list` est la liste dans laquelle on enchaîne (bibliothèque par défaut).
+    func play(_ track: Track, in list: [Track]? = nil) {
+        queue = list ?? tracks
         try? AVAudioSession.sharedInstance().setActive(true)
         do {
             let newPlayer = try AVAudioPlayer(contentsOf: track.url)
@@ -158,18 +232,18 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func next() {
         guard let cur = current,
-              let i = tracks.firstIndex(where: { $0.id == cur.id }),
-              i + 1 < tracks.count else { return }
-        play(tracks[i + 1])
+              let i = queue.firstIndex(where: { $0.id == cur.id }),
+              i + 1 < queue.count else { return }
+        play(queue[i + 1], in: queue)
     }
 
     func previous() {
         guard let cur = current,
-              let i = tracks.firstIndex(where: { $0.id == cur.id }) else { return }
+              let i = queue.firstIndex(where: { $0.id == cur.id }) else { return }
         if (player?.currentTime ?? 0) > 3 || i == 0 {
             seek(to: 0)
         } else {
-            play(tracks[i - 1])
+            play(queue[i - 1], in: queue)
         }
     }
 
@@ -186,15 +260,15 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func trackDidFinish() {
         guard let cur = current,
-              let i = tracks.firstIndex(where: { $0.id == cur.id }),
-              i + 1 < tracks.count else {
+              let i = queue.firstIndex(where: { $0.id == cur.id }),
+              i + 1 < queue.count else {
             isPlaying = false
             progress = 0
             timer?.invalidate()
             updateNowPlaying()
             return
         }
-        play(tracks[i + 1])
+        play(queue[i + 1], in: queue)
     }
 
     private func startTimer() {

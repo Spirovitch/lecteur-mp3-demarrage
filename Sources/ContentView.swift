@@ -1,63 +1,32 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ContentView: View {
     @StateObject private var model = PlayerModel()
-    @State private var showImporter = false
     @State private var showNowPlaying = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if model.tracks.isEmpty {
-                    ContentUnavailableView(
-                        "Aucun morceau",
-                        systemImage: "music.note",
-                        description: Text("Touche + pour importer des MP3 depuis l'app Fichiers.")
-                    )
-                } else {
-                    List(model.tracks) { track in
-                        Button {
-                            model.play(track)
-                        } label: {
-                            TrackRow(track: track, isCurrent: model.current?.id == track.id)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .listStyle(.plain)
-                }
-            }
-            .navigationTitle("Bibliothèque")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showImporter = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if model.current != nil {
-                    MiniPlayer(model: model) { showNowPlaying = true }
-                }
-            }
+        TabView {
+            LibraryView(model: model) { showNowPlaying = true }
+                .tabItem { Label("Bibliothèque", systemImage: "music.note.list") }
+            PlaylistsView(model: model) { showNowPlaying = true }
+                .tabItem { Label("Playlists", systemImage: "square.stack") }
         }
+        .tint(.green)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView(model: model)
                 .presentationDragIndicator(.visible)
         }
-        .fileImporter(
-            isPresented: $showImporter,
-            allowedContentTypes: [.audio],
-            allowsMultipleSelection: true
-        ) { result in
-            if case .success(let urls) = result {
-                Task { await model.importFiles(urls) }
-            }
-        }
         .task { await model.loadLibrary() }
+    }
+}
+
+extension View {
+    /// Place le mini-lecteur au-dessus de la barre d'onglets.
+    func miniPlayerInset(model: PlayerModel, onOpen: @escaping () -> Void) -> some View {
+        safeAreaInset(edge: .bottom) {
+            MiniPlayer(model: model, onOpen: onOpen)
+        }
     }
 }
 
