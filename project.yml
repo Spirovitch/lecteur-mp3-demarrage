@@ -17,7 +17,8 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Lecteur MP3
+        CFBundleDisplayName: Lecteur de Musique
+        CFBundleName: Lecteur de Musique
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
@@ -26,3 +27,4 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.lecteurmp3
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
