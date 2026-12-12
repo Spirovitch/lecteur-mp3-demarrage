@@ -13,6 +13,8 @@ struct ContentView: View {
                 .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
             PlaylistsView(model: model) { showNowPlaying = true }
                 .tabItem { Label("Playlists", systemImage: "square.stack") }
+            StatsView(model: model, stats: model.stats) { showNowPlaying = true }
+                .tabItem { Label("Stats", systemImage: "chart.bar.fill") }
         }
         .tint(.green)
         .preferredColorScheme(.dark)

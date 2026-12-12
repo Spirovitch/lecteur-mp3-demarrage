@@ -51,6 +51,10 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var queue: [Track] = []           // ordre de lecture réel
     private var originalQueue: [Track] = []   // ordre d'origine (sans aléatoire)
     private var tickCount = 0
+    private var lastTickPosition: Double?
+    private var playedSeconds: Double = 0
+    private var playCounted = false
+    let stats = StatsStore()
     private static let stateKey = "playbackState"
 
     override init() {
@@ -250,6 +254,9 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             current = track
             duration = newPlayer.duration
             progress = 0
+            lastTickPosition = nil
+            playedSeconds = 0
+            playCounted = false
             isPlaying = true
             startTimer()
             updateNowPlaying()
@@ -305,6 +312,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let p = player else { return }
         p.currentTime = min(max(time, 0), p.duration)
         progress = p.currentTime
+        lastTickPosition = p.currentTime
         updateNowPlaying()
         saveState()
     }
@@ -349,7 +357,24 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func tick() {
-        if let p = player { progress = p.currentTime }
+        if let p = player {
+            progress = p.currentTime
+            if isPlaying, let cur = current {
+                if let last = lastTickPosition {
+                    let delta = p.currentTime - last
+                    if delta > 0 && delta < 5 {
+                        stats.addListening(for: cur, seconds: delta)
+                        playedSeconds += delta
+                        // Une lecture compte après 30 s d'écoute (ou la moitié d'un morceau court)
+                        if !playCounted && playedSeconds >= min(30, p.duration / 2) {
+                            playCounted = true
+                            stats.addPlay(for: cur)
+                        }
+                    }
+                }
+                lastTickPosition = p.currentTime
+            }
+        }
         tickCount += 1
         if tickCount % 20 == 0 { saveState() }   // toutes les 10 secondes
     }
@@ -447,6 +472,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: - Reprise de la lecture
 
     func saveState() {
+        stats.save()
         guard let cur = current else { return }
         let state = PlaybackState(
             currentID: cur.id,
