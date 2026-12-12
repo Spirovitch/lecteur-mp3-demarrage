@@ -8,6 +8,8 @@ struct ContentView: View {
         TabView {
             LibraryView(model: model) { showNowPlaying = true }
                 .tabItem { Label("Bibliothèque", systemImage: "music.note.list") }
+            SearchView(model: model) { showNowPlaying = true }
+                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
             PlaylistsView(model: model) { showNowPlaying = true }
                 .tabItem { Label("Playlists", systemImage: "square.stack") }
         }

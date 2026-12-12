@@ -9,6 +9,8 @@ struct Track: Identifiable {
     let url: URL
     var title: String
     var artist: String
+    var album: String
+    var trackNumber: Int?
     var artworkData: Data?
 }
 
@@ -98,11 +100,28 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             [.commonIdentifierArtist, .id3MetadataLeadPerformer, .id3MetadataBand, .iTunesMetadataArtist],
             in: items
         ) ?? "Artiste inconnu"
+        let album = await firstString(
+            [.commonIdentifierAlbumName, .id3MetadataAlbumTitle, .iTunesMetadataAlbum],
+            in: items
+        ) ?? "Album inconnu"
+        var trackNumber: Int?
+        if let text = await firstString([.id3MetadataTrackNumber], in: items),
+           let first = text.split(separator: "/").first {
+            trackNumber = Int(first.trimmingCharacters(in: .whitespaces))
+        }
         let artwork = await firstData(
             [.commonIdentifierArtwork, .id3MetadataAttachedPicture, .iTunesMetadataCoverArt],
             in: items
         )
-        return Track(id: url.lastPathComponent, url: url, title: title, artist: artist, artworkData: artwork)
+        return Track(
+            id: url.lastPathComponent,
+            url: url,
+            title: title,
+            artist: artist,
+            album: album,
+            trackNumber: trackNumber,
+            artworkData: artwork
+        )
     }
 
     nonisolated private static func firstString(_ identifiers: [AVMetadataIdentifier], in items: [AVMetadataItem]) async -> String? {

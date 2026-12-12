@@ -1,10 +1,19 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum LibrarySection: String, CaseIterable, Identifiable {
+    case titres = "Titres"
+    case artistes = "Artistes"
+    case albums = "Albums"
+
+    var id: String { rawValue }
+}
+
 struct LibraryView: View {
     @ObservedObject var model: PlayerModel
     let onOpenPlayer: () -> Void
     @State private var showImporter = false
+    @State private var section: LibrarySection = .titres
 
     var body: some View {
         NavigationStack {
@@ -16,28 +25,25 @@ struct LibraryView: View {
                         description: Text("Touche + pour importer des MP3 depuis l'app Fichiers.")
                     )
                 } else {
-                    List(model.tracks) { track in
-                        Button {
-                            model.play(track)
-                        } label: {
-                            TrackRow(track: track, isCurrent: model.current?.id == track.id)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Menu("Ajouter à une playlist") {
-                                if model.playlists.isEmpty {
-                                    Text("Aucune playlist")
-                                } else {
-                                    ForEach(model.playlists) { playlist in
-                                        Button(playlist.name) {
-                                            model.addTracks([track.id], to: playlist.id)
-                                        }
-                                    }
-                                }
+                    VStack(spacing: 0) {
+                        Picker("Affichage", selection: $section) {
+                            ForEach(LibrarySection.allCases) { item in
+                                Text(item.rawValue).tag(item)
                             }
                         }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+
+                        switch section {
+                        case .titres:
+                            TrackListView(model: model, tracks: model.tracks)
+                        case .artistes:
+                            ArtistsListView(model: model)
+                        case .albums:
+                            AlbumsGridView(model: model)
+                        }
                     }
-                    .listStyle(.plain)
                 }
             }
             .navigationTitle("Bibliothèque")
@@ -50,6 +56,7 @@ struct LibraryView: View {
                     }
                 }
             }
+            .libraryDestinations(model: model, onOpenPlayer: onOpenPlayer)
             .miniPlayerInset(model: model, onOpen: onOpenPlayer)
         }
         .fileImporter(
@@ -60,6 +67,49 @@ struct LibraryView: View {
             if case .success(let urls) = result {
                 Task { await model.importFiles(urls) }
             }
+        }
+    }
+}
+
+struct TrackListView: View {
+    @ObservedObject var model: PlayerModel
+    let tracks: [Track]
+
+    var body: some View {
+        List(tracks) { track in
+            TrackButtonRow(model: model, track: track, queue: tracks)
+        }
+        .listStyle(.plain)
+    }
+}
+
+struct ArtistsListView: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        List(model.artistGroups) { artist in
+            NavigationLink(value: ArtistRoute(name: artist.name)) {
+                ArtistRow(artist: artist)
+            }
+        }
+        .listStyle(.plain)
+    }
+}
+
+struct AlbumsGridView: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 20) {
+                ForEach(model.albumGroups) { album in
+                    NavigationLink(value: AlbumRoute(title: album.title)) {
+                        AlbumCard(album: album)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
         }
     }
 }
