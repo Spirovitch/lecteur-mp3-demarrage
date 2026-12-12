@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @StateObject private var model = PlayerModel()
     @State private var showImporter = false
+    @State private var showNowPlaying = false
 
     var body: some View {
         NavigationStack {
@@ -38,11 +39,15 @@ struct ContentView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if model.current != nil {
-                    MiniPlayer(model: model)
+                    MiniPlayer(model: model) { showNowPlaying = true }
                 }
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showNowPlaying) {
+            NowPlayingView(model: model)
+                .presentationDragIndicator(.visible)
+        }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: [.audio],
@@ -100,25 +105,31 @@ struct TrackRow: View {
 
 struct MiniPlayer: View {
     @ObservedObject var model: PlayerModel
+    let onOpen: () -> Void
 
     var body: some View {
         if let track = model.current {
             VStack(spacing: 6) {
                 HStack(spacing: 12) {
-                    CoverView(data: track.artworkData)
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
-                            .font(.subheadline)
-                            .bold()
-                            .lineLimit(1)
-                        Text(track.artist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    Button(action: onOpen) {
+                        HStack(spacing: 12) {
+                            CoverView(data: track.artworkData)
+                                .frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(track.title)
+                                    .font(.subheadline)
+                                    .bold()
+                                    .lineLimit(1)
+                                Text(track.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    Spacer()
                     Button { model.previous() } label: {
                         Image(systemName: "backward.fill")
                     }
