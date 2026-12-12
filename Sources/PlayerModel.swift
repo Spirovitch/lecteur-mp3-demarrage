@@ -20,6 +20,10 @@ struct Playlist: Identifiable, Codable {
     var trackIDs: [String] = []
 }
 
+enum RepeatMode {
+    case off, all, one
+}
+
 @MainActor
 final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var tracks: [Track] = []
@@ -28,10 +32,14 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var isPlaying = false
     @Published var progress: Double = 0
     @Published var duration: Double = 0
+    @Published var isShuffled = false
+    @Published var repeatMode: RepeatMode = .off
+    @Published private(set) var upNext: [Track] = []
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
-    private var queue: [Track] = []
+    private var queue: [Track] = []           // ordre de lecture réel
+    private var originalQueue: [Track] = []   // ordre d'origine (sans aléatoire)
 
     override init() {
         super.init()
@@ -209,7 +217,17 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Joue un morceau. `list` est la liste dans laquelle on enchaîne (bibliothèque par défaut).
     func play(_ track: Track, in list: [Track]? = nil) {
-        queue = list ?? tracks
+        let source = list ?? tracks
+        originalQueue = source
+        if isShuffled {
+            queue = [track] + source.filter { $0.id != track.id }.shuffled()
+        } else {
+            queue = source
+        }
+        startPlayback(of: track)
+    }
+
+    private func startPlayback(of track: Track) {
         try? AVAudioSession.sharedInstance().setActive(true)
         do {
             let newPlayer = try AVAudioPlayer(contentsOf: track.url)
@@ -223,6 +241,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             isPlaying = true
             startTimer()
             updateNowPlaying()
+            refreshUpNext()
         } catch {
             print("Impossible de lire \(track.title) : \(error)")
         }
@@ -251,9 +270,12 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func next() {
         guard let cur = current,
-              let i = queue.firstIndex(where: { $0.id == cur.id }),
-              i + 1 < queue.count else { return }
-        play(queue[i + 1], in: queue)
+              let i = queue.firstIndex(where: { $0.id == cur.id }) else { return }
+        if i + 1 < queue.count {
+            startPlayback(of: queue[i + 1])
+        } else if repeatMode == .all, let first = queue.first {
+            startPlayback(of: first)
+        }
     }
 
     func previous() {
@@ -262,7 +284,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if (player?.currentTime ?? 0) > 3 || i == 0 {
             seek(to: 0)
         } else {
-            play(queue[i - 1], in: queue)
+            startPlayback(of: queue[i - 1])
         }
     }
 
@@ -278,16 +300,29 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func trackDidFinish() {
-        guard let cur = current,
-              let i = queue.firstIndex(where: { $0.id == cur.id }),
-              i + 1 < queue.count else {
-            isPlaying = false
-            progress = 0
-            timer?.invalidate()
-            updateNowPlaying()
+        if repeatMode == .one, let cur = current {
+            startPlayback(of: cur)
             return
         }
-        play(queue[i + 1], in: queue)
+        guard let cur = current,
+              let i = queue.firstIndex(where: { $0.id == cur.id }) else {
+            stopPlayback()
+            return
+        }
+        if i + 1 < queue.count {
+            startPlayback(of: queue[i + 1])
+        } else if repeatMode == .all, let first = queue.first {
+            startPlayback(of: first)
+        } else {
+            stopPlayback()
+        }
+    }
+
+    private func stopPlayback() {
+        isPlaying = false
+        progress = 0
+        timer?.invalidate()
+        updateNowPlaying()
     }
 
     private func startTimer() {
@@ -299,6 +334,94 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func tick() {
         if let p = player { progress = p.currentTime }
+    }
+
+    // MARK: - Aléatoire, répétition, file d'attente
+
+    func toggleShuffle() {
+        isShuffled.toggle()
+        guard let cur = current else { return }
+        if isShuffled {
+            queue = [cur] + originalQueue.filter { $0.id != cur.id }.shuffled()
+        } else {
+            queue = originalQueue
+        }
+        refreshUpNext()
+    }
+
+    func cycleRepeatMode() {
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+    }
+
+    /// Joue directement un morceau de la file d'attente.
+    func jump(to track: Track) {
+        startPlayback(of: track)
+    }
+
+    func playNext(_ track: Track) {
+        guard let cur = current else {
+            play(track)
+            return
+        }
+        if track.id == cur.id { return }
+        removeFromQueues(track.id)
+        Self.insert(track, after: cur.id, in: &queue)
+        Self.insert(track, after: cur.id, in: &originalQueue)
+        refreshUpNext()
+    }
+
+    func addToQueue(_ track: Track) {
+        guard let cur = current else {
+            play(track)
+            return
+        }
+        if track.id == cur.id { return }
+        removeFromQueues(track.id)
+        queue.append(track)
+        originalQueue.append(track)
+        refreshUpNext()
+    }
+
+    func removeUpNext(at offsets: IndexSet) {
+        let ids = offsets.map { upNext[$0].id }
+        for id in ids { removeFromQueues(id) }
+        refreshUpNext()
+    }
+
+    func moveUpNext(from source: IndexSet, to destination: Int) {
+        guard let cur = current,
+              let i = queue.firstIndex(where: { $0.id == cur.id }) else { return }
+        var upcoming = Array(queue[(i + 1)...])
+        upcoming.move(fromOffsets: source, toOffset: destination)
+        queue = Array(queue[...i]) + upcoming
+        if !isShuffled { originalQueue = queue }
+        refreshUpNext()
+    }
+
+    private func removeFromQueues(_ id: String) {
+        queue.removeAll { $0.id == id }
+        originalQueue.removeAll { $0.id == id }
+    }
+
+    private static func insert(_ track: Track, after id: String, in list: inout [Track]) {
+        if let i = list.firstIndex(where: { $0.id == id }) {
+            list.insert(track, at: i + 1)
+        } else {
+            list.append(track)
+        }
+    }
+
+    private func refreshUpNext() {
+        guard let cur = current,
+              let i = queue.firstIndex(where: { $0.id == cur.id }) else {
+            upNext = []
+            return
+        }
+        upNext = Array(queue[(i + 1)...])
     }
 
     // MARK: - Audio en arrière-plan et écran verrouillé

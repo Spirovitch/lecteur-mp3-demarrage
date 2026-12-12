@@ -8,6 +8,7 @@ struct NowPlayingView: View {
     @State private var tint: Color = Color(white: 0.15)
     @State private var isDragging = false
     @State private var dragValue: Double = 0
+    @State private var showQueue = false
 
     var body: some View {
         if let track = model.current {
@@ -100,7 +101,12 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 24)
 
                 // Commandes
-                HStack(spacing: 44) {
+                HStack(spacing: 28) {
+                    Button { model.toggleShuffle() } label: {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(model.isShuffled ? Color.green : Color.white.opacity(0.7))
+                    }
                     Button { model.previous() } label: {
                         Image(systemName: "backward.fill")
                             .font(.system(size: 30))
@@ -113,6 +119,16 @@ struct NowPlayingView: View {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 30))
                     }
+                    Button { model.cycleRepeatMode() } label: {
+                        Image(systemName: model.repeatMode == .one ? "repeat.1" : "repeat")
+                            .font(.system(size: 22))
+                            .foregroundStyle(model.repeatMode == .off ? Color.white.opacity(0.7) : Color.green)
+                    }
+                }
+
+                Button { showQueue = true } label: {
+                    Label("File d'attente", systemImage: "list.bullet")
+                        .font(.subheadline)
                 }
                 .padding(.bottom, 24)
             }
@@ -120,6 +136,9 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showQueue) {
+            QueueView(model: model)
+        }
         .task(id: track.id) {
             tint = averageColor(from: track.artworkData) ?? Color(white: 0.15)
         }
@@ -158,4 +177,56 @@ func averageColor(from data: Data?) -> Color? {
         green: Double(pixel[1]) * factor,
         blue: Double(pixel[2]) * factor
     )
+}
+
+
+// MARK: - File d'attente
+
+struct QueueView: View {
+    @ObservedObject var model: PlayerModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let current = model.current {
+                    Section("En cours") {
+                        TrackRow(track: current, isCurrent: true)
+                    }
+                }
+                Section("À suivre") {
+                    if model.upNext.isEmpty {
+                        Text("Rien à suivre")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.upNext) { track in
+                        Button {
+                            model.jump(to: track)
+                        } label: {
+                            TrackRow(track: track, isCurrent: false)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { offsets in
+                        model.removeUpNext(at: offsets)
+                    }
+                    .onMove { source, destination in
+                        model.moveUpNext(from: source, to: destination)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("File d'attente")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
 }

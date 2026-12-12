@@ -90,6 +90,16 @@ struct TrackButtonRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            Button {
+                model.playNext(track)
+            } label: {
+                Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                model.addToQueue(track)
+            } label: {
+                Label("Ajouter à la file d'attente", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
             AddToPlaylistMenu(model: model, trackID: track.id)
         }
     }
