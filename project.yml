@@ -17,8 +17,8 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Lecteur de Musique
-        CFBundleName: Lecteur de Musique
+        CFBundleDisplayName: Lecteur de Musique
+        CFBundleName: Lecteur de Musique
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
