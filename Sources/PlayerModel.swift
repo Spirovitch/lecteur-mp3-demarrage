@@ -72,22 +72,46 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     nonisolated static func readTrack(at url: URL) async -> Track {
         let asset = AVURLAsset(url: url)
-        var title = url.deletingPathExtension().lastPathComponent
-        var artist = "Artiste inconnu"
-        var artwork: Data?
+        let common = (try? await asset.load(.commonMetadata)) ?? []
+        let all = (try? await asset.load(.metadata)) ?? []
+        let items = common + all
 
-        if let items = try? await asset.load(.commonMetadata) {
-            for item in items {
-                if item.identifier == .commonIdentifierTitle {
-                    if let value = try? await item.load(.stringValue), !value.isEmpty { title = value }
-                } else if item.identifier == .commonIdentifierArtist {
-                    if let value = try? await item.load(.stringValue), !value.isEmpty { artist = value }
-                } else if item.identifier == .commonIdentifierArtwork {
-                    if let value = try? await item.load(.dataValue) { artwork = value }
+        let fileName = url.deletingPathExtension().lastPathComponent
+        let title = await firstString(
+            [.commonIdentifierTitle, .id3MetadataTitleDescription, .iTunesMetadataSongName],
+            in: items
+        ) ?? fileName
+        let artist = await firstString(
+            [.commonIdentifierArtist, .id3MetadataLeadPerformer, .id3MetadataBand, .iTunesMetadataArtist],
+            in: items
+        ) ?? "Artiste inconnu"
+        let artwork = await firstData(
+            [.commonIdentifierArtwork, .id3MetadataAttachedPicture, .iTunesMetadataCoverArt],
+            in: items
+        )
+        return Track(id: url.lastPathComponent, url: url, title: title, artist: artist, artworkData: artwork)
+    }
+
+    nonisolated private static func firstString(_ identifiers: [AVMetadataIdentifier], in items: [AVMetadataItem]) async -> String? {
+        for identifier in identifiers {
+            for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier) {
+                if let value = try? await item.load(.stringValue), !value.isEmpty {
+                    return value
                 }
             }
         }
-        return Track(id: url.lastPathComponent, url: url, title: title, artist: artist, artworkData: artwork)
+        return nil
+    }
+
+    nonisolated private static func firstData(_ identifiers: [AVMetadataIdentifier], in items: [AVMetadataItem]) async -> Data? {
+        for identifier in identifiers {
+            for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier) {
+                if let value = try? await item.load(.dataValue) {
+                    return value
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: - Lecture
