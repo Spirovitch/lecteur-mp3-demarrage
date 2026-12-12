@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var model = PlayerModel()
     @State private var showNowPlaying = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
@@ -19,7 +20,13 @@ struct ContentView: View {
             NowPlayingView(model: model)
                 .presentationDragIndicator(.visible)
         }
-        .task { await model.loadLibrary() }
+        .task {
+            await model.loadLibrary()
+            model.restoreState()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.saveState() }
+        }
     }
 }
 

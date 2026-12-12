@@ -20,8 +20,18 @@ struct Playlist: Identifiable, Codable {
     var trackIDs: [String] = []
 }
 
-enum RepeatMode {
+enum RepeatMode: String, Codable {
     case off, all, one
+}
+
+/// État de lecture sauvegardé pour reprendre là où on s'était arrêté.
+struct PlaybackState: Codable {
+    var currentID: String
+    var position: Double
+    var queueIDs: [String]
+    var originalQueueIDs: [String]
+    var isShuffled: Bool
+    var repeatMode: RepeatMode
 }
 
 @MainActor
@@ -40,6 +50,8 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var timer: Timer?
     private var queue: [Track] = []           // ordre de lecture réel
     private var originalQueue: [Track] = []   // ordre d'origine (sans aléatoire)
+    private var tickCount = 0
+    private static let stateKey = "playbackState"
 
     override init() {
         super.init()
@@ -255,6 +267,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.pause()
         isPlaying = false
         updateNowPlaying()
+        saveState()
     }
 
     func resume() {
@@ -293,6 +306,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         p.currentTime = min(max(time, 0), p.duration)
         progress = p.currentTime
         updateNowPlaying()
+        saveState()
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -319,10 +333,12 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func stopPlayback() {
+        player?.currentTime = 0
         isPlaying = false
         progress = 0
         timer?.invalidate()
         updateNowPlaying()
+        saveState()
     }
 
     private func startTimer() {
@@ -334,6 +350,8 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func tick() {
         if let p = player { progress = p.currentTime }
+        tickCount += 1
+        if tickCount % 20 == 0 { saveState() }   // toutes les 10 secondes
     }
 
     // MARK: - Aléatoire, répétition, file d'attente
@@ -355,6 +373,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         case .all: repeatMode = .one
         case .one: repeatMode = .off
         }
+        saveState()
     }
 
     /// Joue directement un morceau de la file d'attente.
@@ -422,6 +441,56 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         upNext = Array(queue[(i + 1)...])
+        saveState()
+    }
+
+    // MARK: - Reprise de la lecture
+
+    func saveState() {
+        guard let cur = current else { return }
+        let state = PlaybackState(
+            currentID: cur.id,
+            position: player?.currentTime ?? progress,
+            queueIDs: queue.map { $0.id },
+            originalQueueIDs: originalQueue.map { $0.id },
+            isShuffled: isShuffled,
+            repeatMode: repeatMode
+        )
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(data, forKey: Self.stateKey)
+        }
+    }
+
+    /// Recharge le dernier morceau (en pause) à la position où on l'avait laissé.
+    func restoreState() {
+        guard current == nil,
+              let data = UserDefaults.standard.data(forKey: Self.stateKey),
+              let state = try? JSONDecoder().decode(PlaybackState.self, from: data),
+              let track = tracks.first(where: { $0.id == state.currentID }) else { return }
+
+        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        queue = state.queueIDs.compactMap { byID[$0] }
+        originalQueue = state.originalQueueIDs.compactMap { byID[$0] }
+        if !queue.contains(where: { $0.id == track.id }) { queue = [track] }
+        if originalQueue.isEmpty { originalQueue = queue }
+        isShuffled = state.isShuffled
+        repeatMode = state.repeatMode
+
+        do {
+            let restored = try AVAudioPlayer(contentsOf: track.url)
+            restored.delegate = self
+            restored.prepareToPlay()
+            restored.currentTime = min(state.position, max(restored.duration - 1, 0))
+            player = restored
+            current = track
+            duration = restored.duration
+            progress = restored.currentTime
+            isPlaying = false
+            updateNowPlaying()
+            refreshUpNext()
+        } catch {
+            print("Reprise impossible : \(error)")
+        }
     }
 
     // MARK: - Audio en arrière-plan et écran verrouillé
