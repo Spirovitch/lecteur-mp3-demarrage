@@ -7,6 +7,8 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
+            HomeView(model: model, stats: model.stats) { showNowPlaying = true }
+                .tabItem { Label("Accueil", systemImage: "house.fill") }
             LibraryView(model: model) { showNowPlaying = true }
                 .tabItem { Label("Bibliothèque", systemImage: "music.note.list") }
             SearchView(model: model) { showNowPlaying = true }

@@ -45,6 +45,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var isShuffled = false
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var upNext: [Track] = []
+    @Published private(set) var recentIDs: [String] = []
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
@@ -56,12 +57,14 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var playCounted = false
     let stats = StatsStore()
     private static let stateKey = "playbackState"
+    private static let recentKey = "recentTrackIDs"
 
     override init() {
         super.init()
         configureAudioSession()
         setupRemoteCommands()
         loadPlaylists()
+        recentIDs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
     }
 
     // MARK: - Bibliothèque
@@ -120,6 +123,8 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         removeFromQueues(track.id)
         try? FileManager.default.removeItem(at: track.url)
         tracks.removeAll { $0.id == track.id }
+        recentIDs.removeAll { $0 == track.id }
+        UserDefaults.standard.set(recentIDs, forKey: Self.recentKey)
         for i in playlists.indices {
             playlists[i].trackIDs.removeAll { $0 == track.id }
         }
@@ -290,6 +295,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             startTimer()
             updateNowPlaying()
             refreshUpNext()
+            markRecent(track)
         } catch {
             print("Impossible de lire \(track.title) : \(error)")
         }
@@ -496,6 +502,21 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         upNext = Array(queue[(i + 1)...])
         saveState()
+    }
+
+    // MARK: - Écoutés récemment
+
+    var recentTracks: [Track] {
+        recentIDs.compactMap { id in tracks.first { $0.id == id } }
+    }
+
+    private func markRecent(_ track: Track) {
+        recentIDs.removeAll { $0 == track.id }
+        recentIDs.insert(track.id, at: 0)
+        if recentIDs.count > 30 {
+            recentIDs.removeLast(recentIDs.count - 30)
+        }
+        UserDefaults.standard.set(recentIDs, forKey: Self.recentKey)
     }
 
     // MARK: - Reprise de la lecture
