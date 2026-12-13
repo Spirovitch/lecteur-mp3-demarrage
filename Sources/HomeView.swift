@@ -4,6 +4,7 @@ struct HomeView: View {
     @ObservedObject var model: PlayerModel
     @ObservedObject var stats: StatsStore
     let onOpenPlayer: () -> Void
+    @State private var showSettings = false
 
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
@@ -29,6 +30,18 @@ struct HomeView: View {
                 }
             }
             .navigationTitle(greeting)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(model: model)
+            }
             .libraryDestinations(model: model, onOpenPlayer: onOpenPlayer)
             .navigationDestination(for: UUID.self) { id in
                 PlaylistDetailView(model: model, playlistID: id, onOpenPlayer: onOpenPlayer)

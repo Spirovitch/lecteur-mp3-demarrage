@@ -46,6 +46,10 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var upNext: [Track] = []
     @Published private(set) var recentIDs: [String] = []
+    /// Durée du fondu enchaîné en secondes (0 = désactivé).
+    @Published var crossfadeSeconds: Int = 0 {
+        didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: Self.crossfadeKey) }
+    }
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
@@ -55,9 +59,11 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var lastTickPosition: Double?
     private var playedSeconds: Double = 0
     private var playCounted = false
+    private var outgoingPlayer: AVAudioPlayer?   // morceau qui s'éteint pendant un fondu
     let stats = StatsStore()
     private static let stateKey = "playbackState"
     private static let recentKey = "recentTrackIDs"
+    private static let crossfadeKey = "crossfadeSeconds"
 
     override init() {
         super.init()
@@ -65,6 +71,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         setupRemoteCommands()
         loadPlaylists()
         recentIDs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
+        crossfadeSeconds = UserDefaults.standard.integer(forKey: Self.crossfadeKey)
     }
 
     // MARK: - Bibliothèque
@@ -112,6 +119,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func deleteTrack(_ track: Track) {
         if current?.id == track.id {
             player?.stop()
+            cancelOutgoing()
             player = nil
             timer?.invalidate()
             current = nil
@@ -277,13 +285,28 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         startPlayback(of: track)
     }
 
-    private func startPlayback(of track: Track) {
+    private func startPlayback(of track: Track, crossfade fade: Double = 0) {
         try? AVAudioSession.sharedInstance().setActive(true)
         do {
             let newPlayer = try AVAudioPlayer(contentsOf: track.url)
             newPlayer.delegate = self
             newPlayer.prepareToPlay()
-            newPlayer.play()
+
+            if fade > 0, let old = player {
+                // Fondu enchaîné : l'ancien morceau s'éteint pendant que le nouveau monte
+                cancelOutgoing()
+                old.delegate = nil
+                outgoingPlayer = old
+                old.setVolume(0, fadeDuration: fade)
+                newPlayer.volume = 0
+                newPlayer.play()
+                newPlayer.setVolume(1, fadeDuration: fade)
+                scheduleOutgoingStop(after: fade + 0.3)
+            } else {
+                cancelOutgoing()
+                player?.stop()
+                newPlayer.play()
+            }
             player = newPlayer
             current = track
             duration = newPlayer.duration
@@ -307,6 +330,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func pause() {
         player?.pause()
+        cancelOutgoing()
         isPlaying = false
         updateNowPlaying()
         saveState()
@@ -317,6 +341,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if let first = tracks.first { play(first) }
             return
         }
+        p.volume = 1
         p.play()
         isPlaying = true
         startTimer()
@@ -375,6 +400,47 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    // MARK: - Fondu enchaîné
+
+    /// Lance le fondu quand il reste moins de `crossfadeSeconds` secondes au morceau en cours.
+    private func checkCrossfade(_ p: AVAudioPlayer) {
+        let fade = Double(crossfadeSeconds)
+        guard fade > 0, isPlaying, outgoingPlayer == nil, repeatMode != .one,
+              let cur = current,
+              let i = queue.firstIndex(where: { $0.id == cur.id }) else { return }
+
+        let remaining = p.duration - p.currentTime
+        guard p.duration > fade * 2, remaining <= fade + 0.1, remaining > 0.3 else { return }
+
+        let target: Track?
+        if i + 1 < queue.count {
+            target = queue[i + 1]
+        } else if repeatMode == .all {
+            target = queue.first
+        } else {
+            target = nil
+        }
+        guard let nextTrack = target, nextTrack.id != cur.id else { return }
+
+        startPlayback(of: nextTrack, crossfade: max(remaining, 0.5))
+    }
+
+    private func cancelOutgoing() {
+        outgoingPlayer?.stop()
+        outgoingPlayer = nil
+    }
+
+    private func scheduleOutgoingStop(after delay: Double) {
+        guard let old = outgoingPlayer else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            if let self, self.outgoingPlayer === old {
+                old.stop()
+                self.outgoingPlayer = nil
+            }
+        }
+    }
+
     private func stopPlayback() {
         player?.currentTime = 0
         isPlaying = false
@@ -410,6 +476,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 lastTickPosition = p.currentTime
             }
         }
+        if let p = player { checkCrossfade(p) }
         tickCount += 1
         if tickCount % 20 == 0 { saveState() }   // toutes les 10 secondes
     }
