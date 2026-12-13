@@ -10,6 +10,7 @@ struct SettingsView: View {
                 Section {
                     NavigationLink {
                         EqualizerContent(model: model)
+                            .appBackground()
                             .navigationTitle("Égaliseur")
                             .navigationBarTitleDisplayMode(.inline)
                     } label: {
@@ -33,6 +34,7 @@ struct SettingsView: View {
                     Text("Le fondu enchaîné fait démarrer le morceau suivant en douceur pendant que le précédent s'éteint. Sans effet quand la répétition d'un seul morceau est activée, ni pour les morceaux très courts.")
                 }
             }
+            .appBackground()
             .navigationTitle("Réglages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

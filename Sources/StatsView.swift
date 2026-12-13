@@ -7,11 +7,13 @@ struct StatsView: View {
     let onOpenPlayer: () -> Void
 
     @State private var period: StatsPeriod = .week
+    @State private var selectedYear = Calendar.current.component(.year, from: Date())
     @State private var showResetConfirmation = false
 
     var body: some View {
         NavigationStack {
             content
+                .appBackground()
                 .navigationTitle("Statistiques")
                 .confirmationDialog(
                     "Effacer toutes les statistiques ?",
@@ -27,8 +29,9 @@ struct StatsView: View {
     }
 
     private var content: some View {
-        let summary = stats.summary(for: period)
-        let points = stats.dailyPoints(for: period)
+        let summary = stats.summary(for: period, year: selectedYear)
+        let points = period == .year ? stats.monthlyPoints(year: selectedYear) : stats.dailyPoints(for: period)
+        let years = stats.availableYears()
         let isEmpty = summary.totalSeconds < 1 && summary.totalPlays == 0
 
         return List {
@@ -41,6 +44,17 @@ struct StatsView: View {
                 .pickerStyle(.segmented)
             }
             .listRowBackground(Color.clear)
+
+            if period == .year {
+                Section {
+                    Picker("Année", selection: $selectedYear) {
+                        ForEach(years, id: \.self) { year in
+                            Text(String(year)).tag(year)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+            }
 
             if isEmpty {
                 Section {
@@ -56,16 +70,45 @@ struct StatsView: View {
                 }
 
                 if period != .all {
-                    Section("Minutes par jour") {
+                    Section(period == .year ? "Minutes par mois" : "Minutes par jour") {
                         Chart(points) { point in
                             BarMark(
-                                x: .value("Jour", point.date, unit: .day),
+                                x: .value("Date", point.date, unit: period == .year ? .month : .day),
                                 y: .value("Minutes", point.seconds / 60)
                             )
                             .foregroundStyle(Color.green)
                         }
                         .frame(height: 160)
                         .padding(.vertical, 8)
+                    }
+                }
+
+                if period == .year {
+                    Section("Toutes les années") {
+                        ForEach(stats.yearTotals()) { total in
+                            Button {
+                                selectedYear = total.year
+                            } label: {
+                                HStack {
+                                    Text(String(total.year))
+                                        .bold()
+                                    if total.year == selectedYear {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(.green)
+                                    }
+                                    Spacer()
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        Text(formatDuration(total.seconds))
+                                            .font(.subheadline)
+                                            .bold()
+                                        Text(playsText(total.plays))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
 
@@ -85,6 +128,13 @@ struct StatsView: View {
         .listStyle(.insetGrouped)
     }
 
+    /// Nombre de mois écoulés dans l'année choisie (12 pour une année terminée).
+    private var monthsElapsed: Int {
+        let now = Date()
+        let currentYear = Calendar.current.component(.year, from: now)
+        return selectedYear == currentYear ? Calendar.current.component(.month, from: now) : 12
+    }
+
     private func overview(_ summary: StatsSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Temps d'écoute")
@@ -99,7 +149,11 @@ struct StatsView: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            if period != .all {
+            if period == .year {
+                Text("Moyenne : \(formatDuration(summary.totalSeconds / Double(max(monthsElapsed, 1)))) par mois")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if period != .all {
                 let days = period == .week ? 7.0 : 30.0
                 Text("Moyenne : \(formatDuration(summary.totalSeconds / days)) par jour")
                     .font(.subheadline)

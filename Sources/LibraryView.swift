@@ -46,6 +46,7 @@ struct LibraryView: View {
                     }
                 }
             }
+            .appBackground()
             .navigationTitle("Bibliothèque")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

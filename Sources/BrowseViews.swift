@@ -247,6 +247,7 @@ struct CollectionDetailView: View {
             }
         }
         .listStyle(.plain)
+        .appBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .miniPlayerInset(model: model, onOpen: onOpenPlayer)

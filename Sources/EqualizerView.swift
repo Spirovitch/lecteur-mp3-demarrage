@@ -102,6 +102,7 @@ struct EqualizerView: View {
     var body: some View {
         NavigationStack {
             EqualizerContent(model: model)
+                .appBackground()
                 .navigationTitle("Égaliseur")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

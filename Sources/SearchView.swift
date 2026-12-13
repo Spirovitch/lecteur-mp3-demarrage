@@ -19,6 +19,7 @@ struct SearchView: View {
                     results(for: text)
                 }
             }
+            .appBackground()
             .navigationTitle("Recherche")
             .searchable(text: $query, prompt: "Titres, artistes, albums")
             .libraryDestinations(model: model, onOpenPlayer: onOpenPlayer)

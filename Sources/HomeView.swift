@@ -29,6 +29,7 @@ struct HomeView: View {
                     content
                 }
             }
+            .appBackground()
             .navigationTitle(greeting)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

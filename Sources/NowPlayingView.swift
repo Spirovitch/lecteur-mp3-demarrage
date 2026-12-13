@@ -237,6 +237,7 @@ struct QueueView: View {
                 }
             }
             .listStyle(.plain)
+            .appBackground()
             .navigationTitle("File d'attente")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

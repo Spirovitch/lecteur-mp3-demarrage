@@ -58,6 +58,7 @@ struct PlaylistsView: View {
                     .listStyle(.plain)
                 }
             }
+            .appBackground()
             .navigationTitle("Playlists")
             .navigationDestination(for: UUID.self) { id in
                 PlaylistDetailView(model: model, playlistID: id, onOpenPlayer: onOpenPlayer)
@@ -173,6 +174,7 @@ struct PlaylistDetailView: View {
                 .listStyle(.plain)
             }
         }
+        .appBackground()
         .navigationTitle(playlist.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -210,6 +212,7 @@ struct AddTracksView: View {
             }
             .listStyle(.plain)
             .environment(\.editMode, .constant(.active))
+            .appBackground()
             .navigationTitle("Ajouter des morceaux")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

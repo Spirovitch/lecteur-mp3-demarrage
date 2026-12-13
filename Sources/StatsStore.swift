@@ -24,6 +24,7 @@ struct StatsData: Codable {
 enum StatsPeriod: String, CaseIterable, Identifiable {
     case week = "7 jours"
     case month = "30 jours"
+    case year = "Par an"
     case all = "Tout"
 
     var id: String { rawValue }
@@ -50,6 +51,13 @@ struct DayPoint: Identifiable {
     let date: Date
     let seconds: Double
     var id: Date { date }
+}
+
+struct YearTotal: Identifiable {
+    let year: Int
+    let seconds: Double
+    let plays: Int
+    var id: Int { year }
 }
 
 private struct DayKey {
@@ -131,13 +139,16 @@ final class StatsStore: ObservableObject {
         return result
     }
 
-    func summary(for period: StatsPeriod) -> StatsSummary {
+    func summary(for period: StatsPeriod, year: Int? = nil) -> StatsSummary {
         let relevant: [DayStats]
         switch period {
         case .week:
             relevant = recentKeys(7).compactMap { data.days[$0.key] }
         case .month:
             relevant = recentKeys(30).compactMap { data.days[$0.key] }
+        case .year:
+            let prefix = String(year ?? Calendar.current.component(.year, from: Date())) + "-"
+            relevant = data.days.filter { $0.key.hasPrefix(prefix) }.map { $0.value }
         case .all:
             relevant = Array(data.days.values)
         }
@@ -189,6 +200,43 @@ final class StatsStore: ObservableObject {
             artists: ranked(artistEntries),
             albums: ranked(albumEntries)
         )
+    }
+
+    /// Total d'écoute de chaque année.
+    func yearTotals() -> [YearTotal] {
+        var seconds: [Int: Double] = [:]
+        var plays: [Int: Int] = [:]
+        for (key, day) in data.days {
+            guard let year = Int(key.prefix(4)) else { continue }
+            seconds[year, default: 0] += day.seconds.values.reduce(0, +)
+            plays[year, default: 0] += day.plays.values.reduce(0, +)
+        }
+        return seconds.keys.sorted(by: >).map { year in
+            YearTotal(year: year, seconds: seconds[year] ?? 0, plays: plays[year] ?? 0)
+        }
+    }
+
+    /// Années proposées dans le sélecteur (l'année en cours est toujours incluse).
+    func availableYears() -> [Int] {
+        var years = Set(yearTotals().map { $0.year })
+        years.insert(Calendar.current.component(.year, from: Date()))
+        return years.sorted(by: >)
+    }
+
+    /// Temps d'écoute de chaque mois d'une année, pour le graphique.
+    func monthlyPoints(year: Int) -> [DayPoint] {
+        var seconds = [Double](repeating: 0, count: 12)
+        let prefix = String(year) + "-"
+        for (key, day) in data.days where key.hasPrefix(prefix) {
+            if let month = Int(key.dropFirst(5).prefix(2)), (1...12).contains(month) {
+                seconds[month - 1] += day.seconds.values.reduce(0, +)
+            }
+        }
+        let calendar = Calendar.current
+        return (1...12).compactMap { month in
+            guard let date = calendar.date(from: DateComponents(year: year, month: month, day: 1)) else { return nil }
+            return DayPoint(date: date, seconds: seconds[month - 1])
+        }
     }
 
     /// Temps d'écoute par jour, pour le graphique (7 ou 30 derniers jours).
