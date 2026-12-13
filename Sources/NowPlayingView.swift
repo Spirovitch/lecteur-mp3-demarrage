@@ -9,6 +9,7 @@ struct NowPlayingView: View {
     @State private var isDragging = false
     @State private var dragValue: Double = 0
     @State private var showQueue = false
+    @State private var showEqualizer = false
 
     var body: some View {
         if let track = model.current {
@@ -126,9 +127,26 @@ struct NowPlayingView: View {
                     }
                 }
 
-                Button { showQueue = true } label: {
-                    Label("File d'attente", systemImage: "list.bullet")
-                        .font(.subheadline)
+                // Volume
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.fill")
+                    SystemVolumeSlider()
+                        .frame(height: 30)
+                    Image(systemName: "speaker.wave.3.fill")
+                }
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(.horizontal, 24)
+
+                HStack(spacing: 40) {
+                    Button { showEqualizer = true } label: {
+                        Label("Égaliseur", systemImage: "slider.vertical.3")
+                            .font(.subheadline)
+                    }
+                    Button { showQueue = true } label: {
+                        Label("File d'attente", systemImage: "list.bullet")
+                            .font(.subheadline)
+                    }
                 }
                 .padding(.bottom, 24)
             }
@@ -138,6 +156,9 @@ struct NowPlayingView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showQueue) {
             QueueView(model: model)
+        }
+        .sheet(isPresented: $showEqualizer) {
+            EqualizerView(model: model)
         }
         .task(id: track.id) {
             tint = averageColor(from: track.artworkData) ?? Color(white: 0.15)

@@ -35,7 +35,7 @@ struct PlaybackState: Codable {
 }
 
 @MainActor
-final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
+final class PlayerModel: NSObject, ObservableObject {
     @Published var tracks: [Track] = []
     @Published var playlists: [Playlist] = []
     @Published var current: Track?
@@ -50,8 +50,21 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var crossfadeSeconds: Int = 0 {
         didSet { UserDefaults.standard.set(crossfadeSeconds, forKey: Self.crossfadeKey) }
     }
+    /// Égaliseur : 10 bandes (32 Hz à 16 kHz), de -12 à +12 dB.
+    @Published var eqEnabled = false {
+        didSet {
+            UserDefaults.standard.set(eqEnabled, forKey: Self.eqEnabledKey)
+            applyEQ()
+        }
+    }
+    @Published var eqGains: [Float] = Array(repeating: 0, count: 10) {
+        didSet {
+            UserDefaults.standard.set(eqGains.map { Double($0) }, forKey: Self.eqGainsKey)
+            applyEQ()
+        }
+    }
 
-    private var player: AVAudioPlayer?
+    private var player: EnginePlayer?
     private var timer: Timer?
     private var queue: [Track] = []           // ordre de lecture réel
     private var originalQueue: [Track] = []   // ordre d'origine (sans aléatoire)
@@ -59,11 +72,14 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var lastTickPosition: Double?
     private var playedSeconds: Double = 0
     private var playCounted = false
-    private var outgoingPlayer: AVAudioPlayer?   // morceau qui s'éteint pendant un fondu
+    private var outgoingPlayer: EnginePlayer?   // morceau qui s'éteint pendant un fondu
+    private var resumeAfterInterruption = false
     let stats = StatsStore()
     private static let stateKey = "playbackState"
     private static let recentKey = "recentTrackIDs"
     private static let crossfadeKey = "crossfadeSeconds"
+    private static let eqEnabledKey = "eqEnabled"
+    private static let eqGainsKey = "eqGains"
 
     override init() {
         super.init()
@@ -72,6 +88,12 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         loadPlaylists()
         recentIDs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
         crossfadeSeconds = UserDefaults.standard.integer(forKey: Self.crossfadeKey)
+        eqEnabled = UserDefaults.standard.bool(forKey: Self.eqEnabledKey)
+        if let saved = UserDefaults.standard.array(forKey: Self.eqGainsKey) as? [Double], saved.count == 10 {
+            eqGains = saved.map { Float($0) }
+        }
+        applyEQ()
+        observeAudioEvents()
     }
 
     // MARK: - Bibliothèque
@@ -288,14 +310,17 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func startPlayback(of track: Track, crossfade fade: Double = 0) {
         try? AVAudioSession.sharedInstance().setActive(true)
         do {
-            let newPlayer = try AVAudioPlayer(contentsOf: track.url)
-            newPlayer.delegate = self
-            newPlayer.prepareToPlay()
+            let newPlayer = try EnginePlayer(url: track.url)
+            try newPlayer.prepareToPlay()
+            newPlayer.onFinished = { [weak self, weak newPlayer] in
+                guard let self, let finished = newPlayer, self.player === finished else { return }
+                self.trackDidFinish()
+            }
 
             if fade > 0, let old = player {
                 // Fondu enchaîné : l'ancien morceau s'éteint pendant que le nouveau monte
                 cancelOutgoing()
-                old.delegate = nil
+                old.onFinished = nil
                 outgoingPlayer = old
                 old.setVolume(0, fadeDuration: fade)
                 newPlayer.volume = 0
@@ -377,10 +402,6 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         saveState()
     }
 
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.trackDidFinish() }
-    }
-
     private func trackDidFinish() {
         if repeatMode == .one, let cur = current {
             startPlayback(of: cur)
@@ -400,10 +421,84 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    // MARK: - Égaliseur
+
+    private func applyEQ() {
+        AudioEngineHost.shared.applyEQ(enabled: eqEnabled, gains: eqGains)
+    }
+
+    func setEQGain(_ index: Int, _ value: Float) {
+        guard eqGains.indices.contains(index) else { return }
+        eqGains[index] = value
+    }
+
+    func applyEQPreset(_ preset: EQPreset) {
+        eqGains = preset.gains
+        if !eqEnabled { eqEnabled = true }
+    }
+
+    func resetEQ() {
+        eqGains = Array(repeating: 0, count: 10)
+    }
+
+    var eqPresetName: String {
+        EQPreset.all.first { $0.gains == eqGains }?.name ?? "Personnalisé"
+    }
+
+    // MARK: - Interruptions et changements de sortie audio
+
+    private func observeAudioEvents() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor in self?.handleInterruption(rawType: rawType, rawOptions: rawOptions) }
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            Task { @MainActor in self?.handleRouteChange(rawReason: rawReason) }
+        }
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleEngineConfigurationChange() }
+        }
+    }
+
+    private func handleInterruption(rawType: UInt?, rawOptions: UInt?) {
+        guard let rawType, let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+        switch type {
+        case .began:
+            resumeAfterInterruption = isPlaying
+            if isPlaying { pause() }
+        case .ended:
+            let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions ?? 0)
+            if resumeAfterInterruption && options.contains(.shouldResume) {
+                try? AVAudioSession.sharedInstance().setActive(true)
+                resume()
+            }
+            resumeAfterInterruption = false
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleRouteChange(rawReason: UInt?) {
+        guard let rawReason, let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
+        // Casque débranché : on met en pause
+        if reason == .oldDeviceUnavailable && isPlaying {
+            pause()
+        }
+    }
+
+    private func handleEngineConfigurationChange() {
+        guard let p = player else { return }
+        cancelOutgoing()
+        p.restart(at: progress, play: isPlaying)
+    }
+
     // MARK: - Fondu enchaîné
 
     /// Lance le fondu quand il reste moins de `crossfadeSeconds` secondes au morceau en cours.
-    private func checkCrossfade(_ p: AVAudioPlayer) {
+    private func checkCrossfade(_ p: EnginePlayer) {
         let fade = Double(crossfadeSeconds)
         guard fade > 0, isPlaying, outgoingPlayer == nil, repeatMode != .one,
               let cur = current,
@@ -620,9 +715,11 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         repeatMode = state.repeatMode
 
         do {
-            let restored = try AVAudioPlayer(contentsOf: track.url)
-            restored.delegate = self
-            restored.prepareToPlay()
+            let restored = try EnginePlayer(url: track.url)
+            restored.onFinished = { [weak self, weak restored] in
+                guard let self, let finished = restored, self.player === finished else { return }
+                self.trackDidFinish()
+            }
             restored.currentTime = min(state.position, max(restored.duration - 1, 0))
             player = restored
             current = track

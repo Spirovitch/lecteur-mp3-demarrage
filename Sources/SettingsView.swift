@@ -8,6 +8,19 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    NavigationLink {
+                        EqualizerContent(model: model)
+                            .navigationTitle("Égaliseur")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        HStack {
+                            Text("Égaliseur")
+                            Spacer()
+                            Text(model.eqEnabled ? model.eqPresetName : "Désactivé")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     Picker("Fondu enchaîné", selection: $model.crossfadeSeconds) {
                         Text("Désactivé").tag(0)
                         ForEach([2, 4, 6, 8, 10, 12], id: \.self) { seconds in
@@ -17,7 +30,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Lecture")
                 } footer: {
-                    Text("Le morceau suivant démarre en douceur pendant que le précédent s'éteint. Sans effet quand la répétition d'un seul morceau est activée, ni pour les morceaux très courts.")
+                    Text("Le fondu enchaîné fait démarrer le morceau suivant en douceur pendant que le précédent s'éteint. Sans effet quand la répétition d'un seul morceau est activée, ni pour les morceaux très courts.")
                 }
             }
             .navigationTitle("Réglages")
