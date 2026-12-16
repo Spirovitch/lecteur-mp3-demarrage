@@ -6,6 +6,7 @@ struct StatsView: View {
     @ObservedObject var stats: StatsStore
     let onOpenPlayer: () -> Void
 
+    @State private var source: StatsSource = .phone
     @State private var period: StatsPeriod = .week
     @State private var selectedYear = Calendar.current.component(.year, from: Date())
     @State private var showResetConfirmation = false
@@ -23,18 +24,34 @@ struct StatsView: View {
                     Button("Effacer", role: .destructive) { stats.reset() }
                     Button("Annuler", role: .cancel) { }
                 }
-                .onAppear { stats.save() }
+                .onAppear {
+                    stats.save()
+                    Task { await stats.syncNow() }
+                }
                 .miniPlayerInset(model: model, onOpen: onOpenPlayer)
         }
     }
 
     private var content: some View {
-        let summary = stats.summary(for: period, year: selectedYear)
-        let points = period == .year ? stats.monthlyPoints(year: selectedYear) : stats.dailyPoints(for: period)
-        let years = stats.availableYears()
+        let summary = stats.summary(for: period, year: selectedYear, source: source)
+        let points = period == .year
+            ? stats.monthlyPoints(year: selectedYear, source: source)
+            : stats.dailyPoints(for: period, source: source)
+        let years = stats.availableYears(source: source)
         let isEmpty = summary.totalSeconds < 1 && summary.totalPlays == 0
+        let pcMissing = source == .pc && stats.pcStats == nil
 
         return List {
+            Section {
+                Picker("Source", selection: $source) {
+                    ForEach(StatsSource.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            .listRowBackground(Color.clear)
+
             Section {
                 Picker("Période", selection: $period) {
                     ForEach(StatsPeriod.allCases) { item in
@@ -56,7 +73,15 @@ struct StatsView: View {
                 }
             }
 
-            if isEmpty {
+            if pcMissing {
+                Section {
+                    ContentUnavailableView(
+                        "Statistiques du PC non reçues",
+                        systemImage: "desktopcomputer",
+                        description: Text("Choisis le même dossier Google Drive que sur ton PC dans Réglages (roue dentée de l'accueil), puis ouvre l'app sur le PC.")
+                    )
+                }
+            } else if isEmpty {
                 Section {
                     ContentUnavailableView(
                         "Pas encore de statistiques",
@@ -85,7 +110,7 @@ struct StatsView: View {
 
                 if period == .year {
                     Section("Toutes les années") {
-                        ForEach(stats.yearTotals()) { total in
+                        ForEach(stats.yearTotals(source: source)) { total in
                             Button {
                                 selectedYear = total.year
                             } label: {
@@ -117,11 +142,13 @@ struct StatsView: View {
                 topSection("Albums les plus écoutés", entries: summary.albums, artwork: albumArtwork)
             }
 
-            Section {
-                Button(role: .destructive) {
-                    showResetConfirmation = true
-                } label: {
-                    Text("Réinitialiser les statistiques")
+            if source == .phone {
+                Section {
+                    Button(role: .destructive) {
+                        showResetConfirmation = true
+                    } label: {
+                        Text("Réinitialiser les statistiques du téléphone")
+                    }
                 }
             }
         }
@@ -180,15 +207,23 @@ struct StatsView: View {
     }
 
     private func trackArtwork(_ id: String) -> Data? {
-        model.tracks.first { $0.id == id }?.artworkData
+        model.tracks.first {
+            $0.id == id || StatsData.key(artist: $0.artist, title: $0.title) == id
+        }?.artworkData
     }
 
     private func artistArtwork(_ name: String) -> Data? {
-        model.tracks.first { $0.artist == name && $0.artworkData != nil }?.artworkData
+        let wanted = StatsData.normalize(name)
+        return model.tracks.first {
+            $0.artworkData != nil && StatsData.normalize($0.artist) == wanted
+        }?.artworkData
     }
 
     private func albumArtwork(_ title: String) -> Data? {
-        model.tracks.first { $0.album == title && $0.artworkData != nil }?.artworkData
+        let wanted = StatsData.normalize(title)
+        return model.tracks.first {
+            $0.artworkData != nil && StatsData.normalize($0.album) == wanted
+        }?.artworkData
     }
 }
 

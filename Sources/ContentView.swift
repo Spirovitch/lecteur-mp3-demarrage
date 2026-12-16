@@ -27,9 +27,14 @@ struct ContentView: View {
         .task {
             await model.loadLibrary()
             model.restoreState()
+            await model.stats.syncNow()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { model.saveState() }
+            if phase == .active {
+                Task { await model.stats.syncNow() }
+            } else {
+                model.saveState()
+            }
         }
     }
 }
